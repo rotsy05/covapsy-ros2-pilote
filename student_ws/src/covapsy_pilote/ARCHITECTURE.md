@@ -41,9 +41,9 @@ Choix ROS 2 notables :
 ## L'algorithme (conduite.py)
 
 1. **Points** : le scan est converti en points (x, y) autour du centre de la voiture. Sous 10 cm, le lidar répond « inf », converti en 12 m. Un tel rayon entouré de rayons très proches est donc corrigé : c'est un mur collé à la voiture.
-2. **Trajectoires candidates** : la voiture (Ackermann, empattement 0,257 m, braquage 0,35 rad) ne peut suivre que des arcs de rayon ≥ 0,70 m. On teste **11 courbures** pour un premier segment de 0,5 m (celui qu'on commande), puis **5 courbures** pour un second segment. Deux segments suffisent pour « s'écarter puis tourner serré » dans les épingles.
+2. **Trajectoires candidates** : la voiture (Ackermann, empattement 0,257 m, braquage 0,35 rad) ne peut suivre que des arcs de rayon ≥ 0,70 m. On teste **11 courbures** pour un premier segment de 0,8 m (celui qu'on commande), puis **5 courbures** pour un second segment. Deux segments suffisent pour « s'écarter puis tourner serré » dans les épingles.
 3. **Collision** : pour chaque trajectoire, on calcule la longueur parcourue avant qu'un point du scan n'entre dans le couloir balayé par la voiture. La marge est progressive : presque nulle le long de la carrosserie, de quelques centimètres plus loin. Les ultrasons sont ajoutés comme points (redondance à très courte distance).
-4. **Choix** : la plus longue trajectoire libre, puis celle qui arrive le plus loin, puis la plus douce. **Aucune trajectoire ne tourne de plus de 100°**. Sans cette limite, sur une jonction un peu large, le demi-tour (repartir par où l'on vient) paraissait aussi libre que la piste, et la voiture partait à contresens.
+4. **Choix** : la plus longue trajectoire libre, puis celle qui arrive le plus loin, puis la plus douce. **Aucune trajectoire ne tourne de plus de 140°**. Sans cette limite, sur une jonction un peu large, le demi-tour (repartir par où l'on vient) paraissait aussi libre que la piste, et la voiture partait à contresens.
 5. **Vitesse** : la contrainte la plus sévère l'emporte :
    - freinage : `v ≤ √(2·a·(L − marge))`, pour s'arrêter avant la fin de la trajectoire libre ;
    - adhérence sur l'arc commandé : `v ≤ √(a_lat / k₁)`, car au-delà de ~6 m/s² la voiture glisse ;
@@ -67,10 +67,12 @@ L'algorithme est **symétrique** et n'utilise **aucune carte** : il marche dans 
 
 | Circuit | Pilote de base | Notre pilote (1re version) | **Notre pilote (réglé)** | Meilleur tour | Chocs |
 | --- | --- | --- | --- | --- | --- |
-| piste_officielle_obstacles | ~98 s | 39,01 s | **38,41 s** | 12,20 s | **0** |
-| epingle | ~78 s | 51,61 s | **33,11 s** | 8,90 s | 4 |
-| ovale_obstacles | ~48 s | 20,91 s | **20,11 s** | 6,10 s | **0** |
-| **SCORE** | **~224 s** | **111,53 s** | **91,63 s** | | 4 |
+| piste_officielle_obstacles | ~98 s | 39,01 s | **35,91 s** | 11,40 s | **0** |
+| epingle | ~78 s | 51,61 s | **31,11 s** | 9,10 s | 3 |
+| ovale_obstacles | ~48 s | 20,91 s | **19,21 s** | 5,80 s | **0** |
+| **SCORE** | **~224 s** | **111,53 s** | **86,23 s** | | 3 |
+
+Le chrono varie d'un essai à l'autre (latence de l'émulation). Sur 5 chronos complets, la version réglée fait 86,2 / 88,0 / 97,4 / 99,9 s et un abandon ; la version précédente (cap 100°, segment 0,635 m, 91,63 s au mieux) n'en terminait que 2 sur 5. Sur la piste officielle, elle fait ~36 s **sans choc** 4 fois sur 5.
 
 - Vitesse : 3 m/s en ligne droite, ~2 m/s au rayon minimal (limite d'adhérence), ~2,5 m/s de moyenne sur la piste officielle.
 - Temps de calcul : ~1 ms par scan, pour un maximum autorisé de 50 ms.
@@ -93,4 +95,4 @@ Victoire avec plus de 10 s d'avance, et un meilleur tour 6 s plus rapide que cel
 - L'épingle très serrée (rayon 0,45 m, inférieur au rayon de braquage de 0,70 m) impose parfois une petite marche arrière.
 - Sous forte latence (≥ 100 ms simulées), il arrive qu'après une marche arrière la voiture reparte à contresens. Ce cas n'apparaît pas à latence normale.
 - L'obstacle mobile n'est pas prédit (pas de suivi d'objets) : on le traite comme un obstacle fixe à chaque scan.
-- Le contresens est seulement signalé (service), pas corrigé automatiquement. La limite de 100° rend le demi-tour très improbable.
+- Le contresens est seulement signalé (service), pas corrigé automatiquement. La limite de 140° rend le demi-tour très improbable.

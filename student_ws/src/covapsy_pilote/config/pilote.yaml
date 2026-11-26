@@ -16,9 +16,9 @@
     portee: 6.0               # m, points du scan plus lointains ignorés
     n_courbures: 11           # courbures testées pour le 1er segment
     n_courbures_2: 5          # courbures testées pour le 2e segment
-    segment_1: 0.635            # m, longueur du 1er segment
+    segment_1: 0.8              # m, longueur du 1er segment
     longueur_utile: 2.751       # m, au-delà une trajectoire libre ne vaut pas mieux
-    cap_max_deg: 100.0        # degrés, virage maximal d'une trajectoire (pas de demi-tour)
+    cap_max_deg: 140.0        # degrés, virage maximal d'une trajectoire (pas de demi-tour)
     marge_laterale: 0.06      # m, ajoutée à la demi-largeur de la voiture
     poids_avance: 0.522         # bonus pour un point d'arrivée éloigné
     poids_douceur: 0.051       # pénalité de changement de courbure
