@@ -1,111 +1,135 @@
 """
 =====================================================================================
-  NŒUD ROS 2 « pilote » DE L'ÉQUIPE — LE FICHIER QUE VOUS DÉVELOPPEZ
+  NŒUD ROS 2 « pilote » DE L'ÉQUIPE
 =====================================================================================
 
 Équipe : ........................   Membres : ......................................
 
-Ce nœud conduit la voiture. Il fonctionne déjà : il suit la piste à VITESSE CONSTANTE
-(il ralentit seulement si quelque chose est tout près, droit devant : anti-collision).
-Objectifs de la semaine : comprendre et pratiquer ROS 2 sur ce nœud, puis le rendre le
-plus RAPIDE possible pour gagner la course (covapsy chrono, covapsy duel).
+Rôle : interface ROS 2 autour de l'algorithme de conduite (conduite.py, sans ROS).
+Ce nœud ne fait que : lire les capteurs -> appeler Conducteur -> publier la commande.
 
-        /scan (LaserScan) ──────┐
-        /race/state (RaceState) ┼──▶ [ pilote ] ──▶ /drive_raw (AckermannDriveStamped)
-        /ultrasons (Ultrasons) ─┘          ├──────▶ /pilote/angle_cible (Float32, débogage)
-                                           └──────▶ /pilote/marqueur (Marker, rviz2)
+        /scan        (LaserScan) ───┐
+        /race/state  (RaceState) ───┤
+        /ultrasons   (Ultrasons) ───┼──▶ [ pilote ] ──▶ /drive_raw (AckermannDriveStamped)
+        /odom        (Odometry)  ───┤          ├─────▶ /pilote/angle_cible    (Float32)
+        /course/statut (String)  ───┘          ├─────▶ /pilote/distance_libre (Float32)
+                                               └─────▶ /pilote/marqueur       (Marker)
+        client du service /perception/sens_circuit (asynchrone, toutes les 2 s)
 
-  Voir la direction visée : flèche dans la fenêtre « covapsy sim », courbe avec
-  « ros2 run rqt_plot rqt_plot /pilote/angle_cible/data », flèche 3D dans rviz2
-  (Add -> Marker, topic /pilote/marqueur).
-
-  /drive_raw passe ensuite par safety_watchdog (sécurité) avant d'arriver à la voiture.
-  Hors état RACING / REVERSING, la voiture reste immobile quoi que publie ce nœud.
-
-Réglages = PARAMÈTRES ROS 2 (fichier config/pilote.yaml), modifiables EN MARCHE :
-    ros2 param list /pilote
-    ros2 param set /pilote vitesse 1.5
+  - Cadencé par le lidar : une commande publiée à CHAQUE scan (~11 Hz), ~1 ms de calcul.
+  - Les réglages sont des paramètres ROS 2 (config/pilote.yaml), modifiables en marche :
+        ros2 param set /pilote vitesse_max 2.5
+    ils sont relus seulement quand ils changent (callback de paramètres), pas à chaque scan.
+  - /drive_raw passe par safety_watchdog (sécurité) avant d'arriver à la voiture.
 
 Conventions REP 103 : angle et braquage > 0 = GAUCHE ; vitesse > 0 = AVANT.
-Limites : braquage 0,35 rad, vitesse 3 m/s (au-delà, saturé par la sécurité).
-Pistes d'amélioration : repères « AMÉLIORATION », README (§8, le défi vitesse).
 =====================================================================================
 """
+import json
 import math
 import time
 
 from ackermann_msgs.msg import AckermannDriveStamped
 from covapsy_interfaces.msg import RaceState, Ultrasons
+from covapsy_interfaces.srv import SensCircuit
 from geometry_msgs.msg import Point
-import numpy as np
+from nav_msgs.msg import Odometry
 import rclpy
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
+from rclpy.parameter import Parameter
 from rcl_interfaces.msg import ParameterDescriptor
 from rclpy.qos import DurabilityPolicy, qos_profile_sensor_data, QoSProfile, ReliabilityPolicy
 from sensor_msgs.msg import LaserScan
-from std_msgs.msg import Float32
+from std_msgs.msg import Float32, String
 from visualization_msgs.msg import Marker
 
-from covapsy_pilote.outils_scan import distance_secteur, limiter, lisser, scan_vers_tableaux
-
-BRAQUAGE_MAX = 0.35          # rad (≈ 20°), butée mécanique de la TT02
-EMPATTEMENT = 0.257          # m
+from covapsy_pilote.conduite import Conducteur, Reglages, reglages_depuis
+from covapsy_pilote.outils_scan import scan_vers_tableaux
 
 # race/state est publié en « transient local » : le dernier état est rejoué à l'abonnement
 QOS_ETAT = QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE,
                       durability=DurabilityPolicy.TRANSIENT_LOCAL)
 
-# Paramètres ROS 2 : nom -> (valeur par défaut, description)
-PARAMETRES = {
-    'vitesse': (1.0, 'm/s, vitesse CONSTANTE en course (AMÉLIORATION 1)'),
-    'distance_securite': (1.0, 'm, anti-collision : ralentir si un obstacle est plus proche, '
-                               'droit devant'),
-    'k_direction': (1.0, 'gain : braquage = k_direction x angle visé'),
-    'k_murs': (0.8, "gain du garde-fou : s'écarter du mur le plus proche"),
-    'distance_murs': (0.8, "m, le garde-fou n'agit qu'en dessous de cette distance"),
-    'champ_deg': (90.0, 'degrés, on ne regarde que devant : +/- champ'),
-    'portee': (4.0, 'm, distances saturées au-delà'),
-    'lissage': (15, 'points, lissage du scan (1 point par degré)'),
-    'vitesse_recul': (0.5, 'm/s, vitesse de marche arrière'),
+DESCRIPTIONS = {
+    'vitesse_max': 'm/s, vitesse maximale (bridée à 3 m/s par safety_watchdog)',
+    'vitesse_min': "m/s, plancher tant qu'une trajectoire est libre",
+    'deceleration': 'm/s², freinage prévu pour s\'arrêter avant un obstacle',
+    'marge_arret': 'm, distance gardée au bout de la trajectoire libre',
+    'acc_laterale': 'm/s², accélération latérale utilisée en virage (adhérence ~6)',
+    'temps_reaction': 's, latence scan -> roues prise en compte au freinage',
+    'portee': 'm, points du scan plus lointains ignorés',
+    'n_courbures': 'nombre de courbures testées pour le 1er segment (impair)',
+    'n_courbures_2': 'nombre de courbures testées pour le 2e segment',
+    'segment_1': 'm, longueur du 1er segment de trajectoire',
+    'longueur_utile': 'm, au-delà une trajectoire libre ne vaut pas mieux',
+    'cap_max_deg': 'degrés, virage maximal d\'une trajectoire candidate (pas de demi-tour)',
+    'marge_laterale': 'm, ajoutée à la demi-largeur de la voiture',
+    'poids_avance': 'bonus pour un point d\'arrivée éloigné',
+    'poids_douceur': 'pénalité de changement de courbure (trajectoire lisse)',
+    'vitesse_recul': 'm/s, vitesse de marche arrière',
+    'duree_manoeuvre': 's, marche arrière quand la voiture est bloquée',
 }
 
 
 class Pilote(Node):
-    """Pilote de base : viser la direction la plus dégagée, à vitesse constante."""
+    """Interface ROS 2 du pilote : capteurs -> Conducteur -> /drive_raw."""
 
     def __init__(self, nom='pilote'):
         super().__init__(nom)
-        # 1. PARAMÈTRES (lus à chaque scan : un « ros2 param set » agit immédiatement ;
-        #    « ros2 param describe /pilote vitesse » affiche la description)
-        for cle, (defaut, description) in PARAMETRES.items():
-            self.declare_parameter(cle, defaut, ParameterDescriptor(description=description))
+        # 1. PARAMÈTRES : ceux de l'algorithme (Reglages) + le sens de circulation
+        for cle, defaut in vars(Reglages()).items():
+            self.declare_parameter(cle, defaut,
+                                   ParameterDescriptor(description=DESCRIPTIONS.get(cle, ''),
+                                                       dynamic_typing=True))
+        self.declare_parameter('couleur_droite', 'vert', ParameterDescriptor(
+            description='couleur de la bordure de DROITE dans le sens de course (vert|rouge)'))
+        self.declare_parameter('verifier_sens', True, ParameterDescriptor(
+            description='interroger perception/sens_circuit toutes les 2 s'))
+        self.conducteur = Conducteur(self.lire_reglages())
+        self.add_post_set_parameters_callback(self.on_parametres)
 
-        # 2. ÉTAT INTERNE (mémoire entre deux appels)
+        # 2. ÉTAT
         self.etat = RaceState.WAITING
         self.us = Ultrasons(avant=math.inf, arriere=math.inf, gauche=math.inf,
-                            droite=math.inf)   # dernières distances ultrasons (m)
-        self.cote_recul = None       # côté choisi pendant une marche arrière
+                            droite=math.inf)
+        self.vitesse_mesuree = 0.0
 
-        # 3. ABONNEMENTS (entrées)
+        # 3. ABONNEMENTS
         self.create_subscription(LaserScan, 'scan', self.on_scan, qos_profile_sensor_data)
         self.create_subscription(RaceState, 'race/state', self.on_etat, QOS_ETAT)
         self.create_subscription(Ultrasons, 'ultrasons', self.on_ultrasons,
                                  qos_profile_sensor_data)
+        self.create_subscription(Odometry, 'odom', self.on_odom, qos_profile_sensor_data)
+        self.create_subscription(String, '/course/statut', self.on_statut, 10)
 
-        # 4. PUBLICATIONS (sorties)
+        # 4. PUBLICATIONS
         self.pub_drive = self.create_publisher(AckermannDriveStamped, 'drive_raw', 10)
         self.pub_cible = self.create_publisher(Float32, 'pilote/angle_cible', 10)
+        self.pub_libre = self.create_publisher(Float32, 'pilote/distance_libre', 10)
         self.pub_marqueur = self.create_publisher(Marker, 'pilote/marqueur', 10)
+
+        # 5. SERVICE (client asynchrone : ne bloque jamais on_scan)
+        self.client_sens = self.create_client(SensCircuit, 'perception/sens_circuit')
+        self.create_timer(2.0, self.verifier_sens)
 
         self.get_logger().info('pilote prêt : en attente de /scan et de /race/state')
 
-    def p(self, cle):
-        """Valeur courante d'un paramètre ROS 2."""
-        return self.get_parameter(cle).value
+    # ---------------------------------------------------------------------------------
+    # PARAMÈTRES
+    # ---------------------------------------------------------------------------------
+    def lire_reglages(self):
+        return reglages_depuis({cle: self.get_parameter(cle).value
+                                for cle in vars(Reglages())})
+
+    def on_parametres(self, parametres):
+        """Un « ros2 param set » : on reconstruit les réglages (pas de relecture par scan)."""
+        self.conducteur.r = self.lire_reglages()
+        for p in parametres:
+            self.get_logger().info(f'paramètre {p.name} = {p.value}')
 
     # ---------------------------------------------------------------------------------
-    # CALLBACKS
+    # ENTRÉES
     # ---------------------------------------------------------------------------------
     def on_etat(self, msg: RaceState):
         if msg.state != self.etat:
@@ -113,118 +137,83 @@ class Pilote(Node):
         self.etat = msg.state
 
     def on_ultrasons(self, msg: Ultrasons):
-        """Les 4 ultrasons (avant, arriere, gauche, droite) en m ; inf = rien à moins de 2 m."""
         self.us = msg
 
+    def on_odom(self, msg: Odometry):
+        self.vitesse_mesuree = msg.twist.twist.linear.x
+
+    def on_statut(self, msg: String):
+        """Jour de course : la direction de course donne la couleur de la bordure droite."""
+        try:
+            couleur = json.loads(msg.data).get('couleur_droite')
+        except (ValueError, AttributeError):
+            return
+        if couleur and couleur != self.get_parameter('couleur_droite').value:
+            self.set_parameters([Parameter('couleur_droite', value=couleur)])
+
     def on_scan(self, msg: LaserScan):
-        """Appelé à chaque tour du lidar (~10 Hz) : décider puis publier une commande."""
+        """À chaque scan : décider puis publier une commande (jamais de silence)."""
         t0 = time.perf_counter()
         angles, distances = scan_vers_tableaux(msg)
-
+        t = msg.header.stamp.sec + 1e-9 * msg.header.stamp.nanosec
+        c, us = self.conducteur, self.us
         if self.etat == RaceState.RACING:
-            self.cote_recul = None
-            braquage, angle_cible = self.calculer_braquage(angles, distances)
-            vitesse = self.calculer_vitesse(angles, distances, braquage)
-            self.publier_debogage(msg, angle_cible, angles, distances)
+            dec = c.conduire(angles, distances, us.avant, us.gauche, us.droite, us.arriere,
+                             self.vitesse_mesuree, t)
+            self.publier_debogage(msg, dec)
         elif self.etat == RaceState.REVERSING:
-            vitesse, braquage = self.se_degager(angles, distances)
+            dec = c.se_degager(angles, distances, us.arriere)
         else:                                            # WAITING ou STOPPED
-            self.cote_recul = None
-            vitesse, braquage = 0.0, 0.0
+            dec = None
 
         cmd = AckermannDriveStamped()
         cmd.header.stamp = msg.header.stamp
-        cmd.drive.speed = float(vitesse)
-        cmd.drive.steering_angle = float(braquage)
+        if dec is not None:
+            cmd.drive.speed = float(dec.vitesse)
+            cmd.drive.steering_angle = float(dec.braquage)
         self.pub_drive.publish(cmd)
 
-        calcul_ms = (time.perf_counter() - t0) * 1e3
+        ms = (time.perf_counter() - t0) * 1e3
         self.get_logger().info(
-            f'état {self.etat}  v {vitesse:+.2f} m/s  braquage {math.degrees(braquage):+5.1f}°'
-            f'  ({calcul_ms:.1f} ms)', throttle_duration_sec=1.0)
+            f'état {self.etat}  v {cmd.drive.speed:+.2f} m/s  braquage '
+            f'{math.degrees(cmd.drive.steering_angle):+5.1f}°  '
+            f'[{dec.limite if dec else "arrêt"}]  ({ms:.1f} ms)', throttle_duration_sec=1.0)
 
     # ---------------------------------------------------------------------------------
-    # DÉBOGAGE : rendre visible ce que le nœud a décidé
+    # SENS DE CIRCULATION (service, asynchrone)
     # ---------------------------------------------------------------------------------
-    def publier_debogage(self, scan, angle, angles, distances):
-        """Direction visée : angle (Float32) et flèche rviz2 (Marker) dans le repère du lidar."""
-        self.pub_cible.publish(Float32(data=float(angle)))
-        i = int(np.argmin(np.abs(angles - angle)))           # rayon le plus proche de l'angle
-        longueur = float(min(distances[i], self.p('portee')))  # = distance libre visée
+    def verifier_sens(self):
+        if (not self.get_parameter('verifier_sens').value or self.etat != RaceState.RACING
+                or not self.client_sens.service_is_ready()):
+            return
+        droite = self.get_parameter('couleur_droite').value
+        gauche = 'rouge' if droite == 'vert' else 'vert'
+        requete = SensCircuit.Request(couleur_droite=droite, couleur_gauche=gauche)
+        self.client_sens.call_async(requete).add_done_callback(self.on_sens)
+
+    def on_sens(self, futur):
+        reponse = futur.result()
+        if reponse is not None and reponse.success and reponse.sens < 0:
+            self.get_logger().warning(f'CONTRESENS détecté : {reponse.message}')
+
+    # ---------------------------------------------------------------------------------
+    # DÉBOGAGE
+    # ---------------------------------------------------------------------------------
+    def publier_debogage(self, scan, dec):
+        """Point visé (angle + flèche rviz2) et longueur libre de la trajectoire choisie."""
+        self.pub_cible.publish(Float32(data=float(dec.angle_cible)))
+        self.pub_libre.publish(Float32(data=float(dec.distance_libre)))
+        longueur = float(min(dec.distance_libre, 3.0))
         m = Marker()
-        m.header = scan.header                               # même repère et même instant
+        m.header = scan.header                               # repère du lidar
         m.ns, m.id = 'pilote', 0
         m.type, m.action = Marker.ARROW, Marker.ADD
-        m.points = [Point(), Point(x=longueur * math.cos(angle), y=longueur * math.sin(angle))]
-        m.scale.x, m.scale.y, m.scale.z = 0.03, 0.08, 0.1    # tige, pointe (m)
-        m.color.r, m.color.g, m.color.b, m.color.a = 0.0, 0.8, 0.2, 1.0
-        m.lifetime.nanosec = 500_000_000                     # disparaît si le nœud se tait
+        m.points = [Point(), Point(x=longueur * math.cos(dec.angle_cible),
+                                   y=longueur * math.sin(dec.angle_cible))]
+        m.scale.x, m.scale.y, m.scale.z = 0.03, 0.08, 0.1
+        m.color.g, m.color.b, m.color.a = 0.8, 0.2, 1.0
+        m.lifetime.nanosec = 500_000_000
         self.pub_marqueur.publish(m)
-
-    # ---------------------------------------------------------------------------------
-    # DIRECTION
-    # ---------------------------------------------------------------------------------
-    def calculer_braquage(self, angles, distances):
-        """Braquer vers la direction la plus dégagée, en s'écartant des murs proches.
-
-        AMÉLIORATION 2 : est-ce la meilleure trajectoire ? Observez où passe la voiture
-        dans les virages, près du mur intérieur et autour des obstacles.
-        """
-        angle = self.direction_plus_degagee(angles, distances)
-        lim = self.p('distance_murs')
-        g = min(distance_secteur(angles, distances, 15, 120), lim)     # mur à gauche
-        d = min(distance_secteur(angles, distances, -120, -15), lim)   # mur à droite
-        braquage = self.p('k_direction') * angle + self.p('k_murs') * (g - d)
-        return limiter(braquage, -BRAQUAGE_MAX, BRAQUAGE_MAX), angle
-
-    def direction_plus_degagee(self, angles, distances):
-        """Angle (rad) de la direction la plus dégagée devant la voiture."""
-        devant = np.abs(angles) <= math.radians(self.p('champ_deg'))
-        if not np.any(devant):
-            return 0.0
-        a = angles[devant]
-        d = lisser(np.minimum(distances[devant], self.p('portee')), int(self.p('lissage')))
-        meilleurs = np.flatnonzero(d >= d.max() - 0.05)     # directions ~maximales
-        return float(a[meilleurs[len(meilleurs) // 2]])
-
-    # ---------------------------------------------------------------------------------
-    # VITESSE
-    # ---------------------------------------------------------------------------------
-    def calculer_vitesse(self, angles, distances, braquage):
-        """Vitesse CONSTANTE, la même en ligne droite et en virage.
-
-        Seule exception, l'ANTI-COLLISION : si un obstacle (mur, voiture) est à moins de
-        distance_securite droit devant (lidar ou ultrason avant), la vitesse baisse,
-        jusqu'à 30 % de la vitesse au contact.
-
-        AMÉLIORATION 1 : quelle vitesse constante maximale passe sans choc ?
-        AMÉLIORATION 3 : à vous d'inventer une vitesse VARIABLE. Questions pour démarrer :
-        que se passe-t-il en virage quand on va trop vite ? Comment savoir, avec le scan
-        seul, qu'un virage arrive ? Quelle distance faut-il pour freiner ?
-        (données physiques : README, §8)
-        """
-        devant = min(distance_secteur(angles, distances, -10, 10), self.us.avant)
-        facteur = limiter(devant / self.p('distance_securite'), 0.3, 1.0)
-        return self.p('vitesse') * facteur
-
-    # ---------------------------------------------------------------------------------
-    # MARCHE ARRIÈRE (race_manager a détecté un blocage : état REVERSING)
-    # ---------------------------------------------------------------------------------
-    def se_degager(self, angles, distances):
-        """Reculer en orientant le nez vers le côté le plus libre.
-
-        En marche arrière, roues à DROITE = le nez pivote vers la GAUCHE.
-        AMÉLIORATION 4 : chaque marche arrière coûte ~2 s : mieux vaut l'éviter.
-        """
-        if self.cote_recul is None:                      # choisi une fois par manœuvre
-            g = distance_secteur(angles, distances, 60, 120)
-            d = distance_secteur(angles, distances, -120, -60)
-            self.cote_recul = 1.0 if g >= d else -1.0
-        arriere = min(distance_secteur(angles, distances, 160, -160), self.us.arriere)
-        braquage = -self.cote_recul * BRAQUAGE_MAX
-        if arriere < 0.15:
-            return 0.0, braquage
-        return -self.p('vitesse_recul'), braquage
 
 
 def main(args=None, classe=Pilote):
@@ -235,7 +224,7 @@ def main(args=None, classe=Pilote):
     except (KeyboardInterrupt, ExternalShutdownException):
         pass
     finally:
-        try:                                             # 2e Ctrl+C : contexte déjà fermé
+        try:
             noeud.destroy_node()
             rclpy.try_shutdown()
         except (Exception, KeyboardInterrupt):           # noqa: B902

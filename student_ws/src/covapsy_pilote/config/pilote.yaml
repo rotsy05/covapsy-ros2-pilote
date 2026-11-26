@@ -1,15 +1,30 @@
 # Paramètres du nœud « pilote » (chargés par les launch de covapsy_student_bringup).
-# Modifiables en marche :  ros2 param set /pilote vitesse 1.5
-# Pour garder un réglage : reportez-le ici (puis relancez).
+# Modifiables en marche :  ros2 param set /pilote vitesse_max 2.5
 # « /**/pilote » : s'applique au nœud pilote quel que soit son namespace (/pilote, /car1/pilote).
+# Valeurs réglées par outils/optimiser.py (banc d'essai hors ROS), vérifiées avec
+# « covapsy chrono ». Description de chaque paramètre : ros2 param describe /pilote <nom>
 /**/pilote:
   ros__parameters:
-    vitesse: 1.0              # m/s, CONSTANTE  <- AMÉLIORATION 1
-    distance_securite: 1.0    # m, anti-collision droit devant
-    k_direction: 1.0
-    k_murs: 0.8
-    distance_murs: 0.8        # m
-    champ_deg: 90.0           # degrés
-    portee: 4.0               # m
-    lissage: 15               # points
-    vitesse_recul: 0.5        # m/s
+    # --- vitesse
+    vitesse_max: 2.967          # m/s (bridée à 3 m/s par safety_watchdog)
+    vitesse_min: 0.8          # m/s, plancher tant qu'une trajectoire est libre
+    deceleration: 4.72         # m/s², freinage prévu (voiture : 8 m/s²)
+    marge_arret: 0.282         # m, gardée au bout de la trajectoire libre
+    temps_reaction: 0.121       # s, latence scan -> roues prise en compte au freinage
+    acc_laterale: 5.825         # m/s², adhérence utilisée en virage (voiture : ~6 m/s²)
+    # --- trajectoires candidates (arcs de cercle)
+    portee: 6.0               # m, points du scan plus lointains ignorés
+    n_courbures: 11           # courbures testées pour le 1er segment
+    n_courbures_2: 5          # courbures testées pour le 2e segment
+    segment_1: 0.635            # m, longueur du 1er segment
+    longueur_utile: 2.751       # m, au-delà une trajectoire libre ne vaut pas mieux
+    cap_max_deg: 100.0        # degrés, virage maximal d'une trajectoire (pas de demi-tour)
+    marge_laterale: 0.06      # m, ajoutée à la demi-largeur de la voiture
+    poids_avance: 0.522         # bonus pour un point d'arrivée éloigné
+    poids_douceur: 0.051       # pénalité de changement de courbure
+    # --- blocage
+    vitesse_recul: 0.8        # m/s
+    duree_manoeuvre: 0.8      # s, marche arrière si la voiture est bloquée
+    # --- sens de circulation (service perception/sens_circuit)
+    couleur_droite: vert      # couleur de la bordure de DROITE dans le sens de course
+    verifier_sens: true       # interroger le service toutes les 2 s (alerte contresens)
