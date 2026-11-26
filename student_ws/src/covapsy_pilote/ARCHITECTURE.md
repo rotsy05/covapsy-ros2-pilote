@@ -67,12 +67,12 @@ L'algorithme est **symétrique** et n'utilise **aucune carte** : il marche dans 
 
 | Circuit | Pilote de base | Notre pilote (1re version) | **Notre pilote (réglé)** | Meilleur tour | Chocs |
 | --- | --- | --- | --- | --- | --- |
-| piste_officielle_obstacles | ~98 s | 39,01 s | **35,91 s** | 11,40 s | **0** |
-| epingle | ~78 s | 51,61 s | **31,11 s** | 9,10 s | 3 |
-| ovale_obstacles | ~48 s | 20,91 s | **19,21 s** | 5,80 s | **0** |
-| **SCORE** | **~224 s** | **111,53 s** | **86,23 s** | | 3 |
+| piste_officielle_obstacles | ~98 s | 39,01 s | **36,41 s** | 11,60 s | **0** |
+| epingle | ~78 s | 51,61 s | **29,71 s** | 9,00 s | 1 |
+| ovale_obstacles | ~48 s | 20,91 s | **19,01 s** | 5,80 s | **0** |
+| **SCORE** | **~224 s** | **111,53 s** | **85,13 s** | | 1 |
 
-Le chrono varie d'un essai à l'autre (latence de l'émulation). Sur 5 chronos complets, la version réglée fait 86,2 / 88,0 / 97,4 / 99,9 s et un abandon ; la version précédente (cap 100°, segment 0,635 m, 91,63 s au mieux) n'en terminait que 2 sur 5. Sur la piste officielle, elle fait ~36 s **sans choc** 4 fois sur 5.
+Le chrono varie d'un essai à l'autre (latence de l'émulation). Sur 8 chronos complets, la version réglée en termine 7 : 85,1 / 86,2 / 88,0 / 88,1 / 91,0 / 97,4 / 99,9 s (moyenne ~90,8 s), et abandonne une fois. La version précédente (cap 100°, segment 0,635 m, 91,63 s au mieux) n'en terminait que 2 sur 5. Sur la piste officielle, elle fait ~36 s (meilleur tour 11,4 à 11,6 s) **sans choc** 7 fois sur 8.
 
 - Vitesse : 3 m/s en ligne droite, ~2 m/s au rayon minimal (limite d'adhérence), ~2,5 m/s de moyenne sur la piste officielle.
 - Temps de calcul : ~1 ms par scan, pour un maximum autorisé de 50 ms.
