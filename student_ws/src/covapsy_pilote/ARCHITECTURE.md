@@ -77,6 +77,17 @@ L'algorithme est **symétrique** et n'utilise **aucune carte** : il marche dans 
 - Au banc d'essai, à latence faible (20 à 60 ms), aucun abandon dans les deux sens, avec des scores de 93 à 101 s.
 - Les chocs restants sont tous dans l'épingle : son virage de rayon 0,45 m est plus serré que le rayon de braquage minimal de la voiture (0,70 m).
 
+`covapsy duel piste_officielle rapide` (4 voitures, adversaires = pilote de base à 1,8 m/s, nous partons en pôle) :
+
+| # | Pilote | Tours | Total | Meilleur tour | Chocs |
+| --- | --- | --- | --- | --- | --- |
+| **1** | **Nous** | 3 | **46,11 s** | **12,30 s** | 5 |
+| 2 | rapide_2 | 3 | 56,71 s | 18,40 s | 0 |
+| 3 | rapide_3 | 3 | 59,21 s | 18,30 s | 1 |
+| 4 | rapide_4 | 3 | 60,81 s | 18,30 s | 0 |
+
+Victoire avec plus de 10 s d'avance, et un meilleur tour 6 s plus rapide que celui des adversaires. Les 5 chocs viennent du trafic : contacts avec des voitures plus lentes au moment de les rattraper ou de les doubler.
+
 ## Limites connues
 
 - L'épingle très serrée (rayon 0,45 m, inférieur au rayon de braquage de 0,70 m) impose parfois une petite marche arrière.
