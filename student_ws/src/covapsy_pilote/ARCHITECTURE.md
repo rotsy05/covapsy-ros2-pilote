@@ -83,12 +83,12 @@ Le chrono varie d'un essai à l'autre (latence de l'émulation). Sur 8 chronos c
 
 | # | Pilote | Tours | Total | Meilleur tour | Chocs |
 | --- | --- | --- | --- | --- | --- |
-| **1** | **Nous** | 3 | **46,11 s** | **12,30 s** | 5 |
-| 2 | rapide_2 | 3 | 56,71 s | 18,40 s | 0 |
-| 3 | rapide_3 | 3 | 59,21 s | 18,30 s | 1 |
-| 4 | rapide_4 | 3 | 60,81 s | 18,30 s | 0 |
+| **1** | **Nous** | 3 | **41,81 s** | **11,70 s** | **1** |
+| 2 | rapide_2 | 3 | 56,51 s | 18,30 s | 0 |
+| 3 | rapide_3 | 3 | 59,41 s | 18,30 s | 0 |
+| 4 | rapide_4 | 3 | 61,71 s | 18,40 s | 1 |
 
-Victoire avec plus de 10 s d'avance, et un meilleur tour 6 s plus rapide que celui des adversaires. Les 5 chocs viennent du trafic : contacts avec des voitures plus lentes au moment de les rattraper ou de les doubler.
+Victoire avec près de 15 s d'avance, et un meilleur tour 6,6 s plus rapide que celui des adversaires. La version précédente (cap 100°, segment 0,635 m) gagnait aussi, mais en 46,11 s et avec 5 chocs, tous dans le trafic, au moment de rattraper ou de doubler des voitures plus lentes.
 
 ## Limites connues
 
