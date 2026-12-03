@@ -14,7 +14,7 @@ LONGUEUR_FLECHE = 1.0       # m : flèche « direction visée » (pilote/angle_c
 
 class Vue:
 
-    def __init__(self, circuit, monde, tours, periode=0.1, cibles=None):
+    def __init__(self, circuit, monde, tours, periode=1.0, cibles=None):
         matplotlib.rcParams['toolbar'] = 'None'
         self.monde, self.tours, self.periode = monde, tours, periode
         self.cibles = cibles if cibles is not None else {}   # nom -> (angle, instant)
