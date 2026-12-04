@@ -10,10 +10,8 @@
 		"dockerfile": "Dockerfile"
 	},
 	"runArgs": [
-		// Windows + Docker Desktop : fenêtres via WSLg (serveur X de Windows 11).
-		// Sous Linux, remettre : "DISPLAY=${localEnv:DISPLAY}" et "/tmp/.X11-unix:/tmp/.X11-unix:rw"
-		"--env", "DISPLAY=:0",
-		"--volume", "/run/desktop/mnt/host/wslg/.X11-unix:/tmp/.X11-unix:rw",
+		"--env", "DISPLAY=${localEnv:DISPLAY}",
+		"--volume", "/tmp/.X11-unix:/tmp/.X11-unix:rw",
 		// réseau de l'hôte : nécessaire pour le mode distant (découverte DDS sur le réseau)
 		"--network=host",
 		"--privileged"
